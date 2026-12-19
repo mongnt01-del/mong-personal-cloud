@@ -1,0 +1,200 @@
+(()=>{'use strict';
+const $=id=>document.getElementById(id);
+const COVER_KEY='mong_personal_cloud_album_covers_v1';
+const photoList=$('photoList');
+let treeCache=null,treePromise=null,activeAlbum=null,moveDialog=null,albumCovers={};
+try{
+ const saved=JSON.parse(localStorage.getItem(COVER_KEY)||'{}');
+ if(saved&&typeof saved==='object'&&!Array.isArray(saved))albumCovers=saved;
+}catch(error){
+ console.error('Không thể đọc ảnh đại diện album đã lưu:',error);
+ window.mongToast?.('Không thể đọc cài đặt ảnh đại diện album.');
+}
+const toast=message=>window.mongToast?.(message);
+const keyName=key=>{const clean=String(key||'').replace(/\/+$/,'');return clean.includes('/')?clean.slice(clean.lastIndexOf('/')+1):clean};
+const fullKey=(prefix,key)=>{const value=String(key||'');return prefix&&!value.startsWith(prefix)?prefix+value:value};
+const parentPrefix=key=>{const clean=String(key||'').replace(/\/+$/,''),slash=clean.lastIndexOf('/');return slash<0?'':clean.slice(0,slash+1)};
+const isImage=file=>String(file.type||'').toLowerCase().startsWith('image/')||/\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(keyName(file.key||file.name));
+const isVideo=file=>String(file.type||'').toLowerCase().startsWith('video/')||/\.(mov|mp4|m4v|webm|mkv|avi)$/i.test(keyName(file.key||file.name));
+function style(){
+ const css=document.createElement('style');
+ css.textContent='.photo-album-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}.photo-album-card{display:block;width:100%;padding:0;overflow:hidden;text-align:left;border:1px solid #e1e8f0;border-radius:14px;background:#fff;color:#17233e}.photo-album-card:hover{border-color:#7184e8;box-shadow:0 6px 20px #17233e14}.photo-album-cover{height:150px;display:grid;place-items:center;overflow:hidden;background:#eef2f8;color:#718096;font-size:42px}.photo-album-cover img{width:100%;height:100%;object-fit:cover}.photo-album-info{display:grid;gap:4px;padding:12px}.photo-album-info small,.photo-media-name{color:#718096;overflow-wrap:anywhere}.photo-album-detail{display:grid;gap:14px}.photo-album-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.photo-album-heading h3{margin:0}.photo-media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}.photo-media-card{display:grid;gap:10px;padding:10px;border:1px solid #e1e8f0;border-radius:13px;background:#fff}.photo-media-preview{height:145px;display:grid;place-items:center;overflow:hidden;border-radius:9px;background:#eef2f8;color:#718096;font-size:40px}.photo-media-preview img{width:100%;height:100%;object-fit:cover}.photo-media-actions{display:flex;gap:8px;flex-wrap:wrap}.photo-media-actions button{border:0;border-radius:8px;padding:8px 10px;background:#eef2ff;color:#3849a4}.photo-media-actions button:disabled{opacity:.65;cursor:default}.photo-video-placeholder{display:grid;justify-items:center;gap:3px}.photo-video-placeholder small{font-size:11px;letter-spacing:.08em}.move-file-dialog{border:0;border-radius:16px;padding:24px;width:min(460px,calc(100% - 24px));box-shadow:0 22px 90px #0d183d44}.move-file-dialog::backdrop{background:#0b153780}.move-file-dialog form{display:grid;gap:14px}.move-file-dialog label{display:grid;gap:6px;font-size:13px;font-weight:700}.move-file-dialog select{width:100%;padding:11px;border:1px solid #dbe2ef;border-radius:9px;background:white;color:#17233e}.move-file-dialog .row{justify-content:flex-end}.move-file-dialog .move-file-name{overflow-wrap:anywhere;color:#64748b;font-size:13px}@media(max-width:560px){.photo-album-grid,.photo-media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.photo-album-cover{height:120px}.photo-media-preview{height:110px}}@media(prefers-color-scheme:dark){.photo-album-card,.photo-media-card{background:#1e293b;color:#e5eaf5;border-color:#334155}.photo-album-cover,.photo-media-preview{background:#26334a}.move-file-dialog{background:#1e293b;color:#e5eaf5}.move-file-dialog select{background:#172033;color:#fff;border-color:#475569}}';
+ document.head.append(css);
+}
+async function loadTree(force){
+ if(treePromise)return treePromise;
+ if(!force&&treeCache)return treeCache;
+ if(!window.mongDrive?.api)throw Error('My Drive chưa sẵn sàng.');
+ const run=(async()=>{
+  const pending=[''],visited=new Set(),folders=new Set(['']),files=[],seenFiles=new Set();
+  while(pending.length){
+   const current=pending.shift();
+   if(visited.has(current))continue;
+   visited.add(current);
+   const data=await window.mongDrive.api('/api/drive/list?prefix='+encodeURIComponent(current));
+   for(const file of Array.isArray(data.files)?data.files:[]){
+    const key=fullKey(current,file.key||file.name);
+    if(!key||seenFiles.has(key))continue;
+    seenFiles.add(key);
+    files.push({...file,key});
+    const parent=parentPrefix(key);
+    if(parent)folders.add(parent);
+   }
+   for(const folder of Array.isArray(data.folders)?data.folders:[]){
+    let child=fullKey(current,folder);
+    if(child&&!child.endsWith('/'))child+='/';
+    if(child&&child!==current){
+     folders.add(child);
+     if(!visited.has(child))pending.push(child);
+    }
+   }
+  }
+  treeCache={files,folders:[...folders].sort((a,b)=>a.localeCompare(b))};
+  return treeCache;
+ })();
+ treePromise=run;
+ try{return await run}finally{treePromise=null}
+}
+function mediaByAlbum(tree){
+ const albums=new Map();
+ for(const file of tree.files){
+  if(!isImage(file)&&!isVideo(file))continue;
+  const folder=parentPrefix(file.key);
+  if(!albums.has(folder))albums.set(folder,[]);
+  albums.get(folder).push(file);
+ }
+ for(const files of albums.values())files.sort((a,b)=>keyName(a.key).localeCompare(keyName(b.key)));
+ return albums;
+}
+function albumLabel(key){return key?keyName(key):'Thư mục gốc'}
+function loadThumbnail(file,image){
+ if(!window.mongDrive?.getThumbnail)return;
+ window.mongDrive.getThumbnail(file.key).then(url=>{if(image.isConnected)image.src=url}).catch(error=>{if(image.isConnected)image.title='Không thể tải ảnh xem trước';console.error('Không thể tải ảnh xem trước album:',error)});
+}
+function renderAlbumCards(tree){
+ activeAlbum=null;
+ photoList.className='photo-album-grid';
+ const albums=mediaByAlbum(tree),entries=[...albums.entries()];
+ if(!entries.length){
+  const empty=document.createElement('div');empty.className='drive-empty';empty.dataset.photoAlbumContent='';empty.textContent='Chưa có ảnh hoặc video. Tạo thư mục trong My Drive để làm album rồi chuyển media vào đó.';photoList.replaceChildren(empty);return;
+ }
+ photoList.replaceChildren(...entries.map(([folder,files])=>{
+  const card=document.createElement('button');card.type='button';card.className='photo-album-card';
+  card.dataset.photoAlbumContent='';
+  const coverKey=albumCovers[folder],cover=files.find(file=>file.key===coverKey&&isImage(file));
+  const preview=document.createElement('div');preview.className='photo-album-cover';
+  if(cover){const image=document.createElement('img');image.alt='Ảnh đại diện album '+albumLabel(folder);preview.append(image);loadThumbnail(cover,image)}
+  else{preview.textContent=files.some(isImage)?'🖼️':'🎬'}
+  const info=document.createElement('span');info.className='photo-album-info';
+  const title=document.createElement('b');title.textContent=albumLabel(folder);
+  const count=document.createElement('small');count.textContent=files.length+' ảnh/video'+(cover?' · Có ảnh đại diện':' · Chưa chọn ảnh đại diện');
+  info.append(title,count);card.append(preview,info);card.onclick=()=>renderAlbum(folder,tree);return card;
+ }));
+}
+function renderAlbum(folder,tree){
+ activeAlbum=folder;
+ const files=mediaByAlbum(tree).get(folder)||[];
+ photoList.className='photo-album-detail';
+ const heading=document.createElement('div');heading.className='photo-album-heading';
+ heading.dataset.photoAlbumContent='';
+ const back=document.createElement('button');back.type='button';back.className='btn ghost';back.textContent='← Tất cả album';back.onclick=()=>renderAlbumCards(tree);
+ const title=document.createElement('h3');title.textContent=albumLabel(folder);
+ heading.append(back,title);
+ const grid=document.createElement('div');grid.className='photo-media-grid';
+ for(const file of files){
+  const card=document.createElement('article');card.className='photo-media-card';
+  const preview=document.createElement('div');preview.className='photo-media-preview';
+  if(isImage(file)){const image=document.createElement('img');image.alt=keyName(file.key);preview.append(image);loadThumbnail(file,image)}
+  else{const video=document.createElement('div');video.className='photo-video-placeholder';video.innerHTML='<span aria-hidden="true">🎬</span><small>VIDEO</small>';preview.append(video)}
+  const name=document.createElement('strong');name.className='photo-media-name';name.textContent=keyName(file.key);
+  const actions=document.createElement('div');actions.className='photo-media-actions';
+  const view=document.createElement('button');view.type='button';view.textContent='Xem';view.onclick=()=>window.mongDrive.viewFile(file.key,keyName(file.key),String(file.type||''),view);
+  actions.append(view);
+  if(isImage(file)){
+   const isCover=albumCovers[folder]===file.key;
+   const cover=document.createElement('button');cover.type='button';cover.textContent=isCover?'Ảnh đại diện':'Đặt làm ảnh đại diện';cover.disabled=isCover;
+   cover.onclick=()=>{const previous=albumCovers[folder];albumCovers[folder]=file.key;try{localStorage.setItem(COVER_KEY,JSON.stringify(albumCovers));toast('Đã cập nhật ảnh đại diện album');renderGallery(tree)}catch(error){if(previous===undefined)delete albumCovers[folder];else albumCovers[folder]=previous;toast('Không thể lưu ảnh đại diện: '+error.message)}};
+   actions.append(cover);
+  }
+  card.append(preview,name,actions);grid.append(card);
+ }
+ photoList.replaceChildren(heading,grid);
+}
+function renderGallery(tree){
+ if(!tree)return;
+ const subtitle=document.querySelector('#photos .panel>.muted');
+ if(subtitle)subtitle.textContent='Album được nhóm theo thư mục My Drive. Chọn ảnh trong album để đặt ảnh đại diện.';
+ if(activeAlbum!==null&&mediaByAlbum(tree).has(activeAlbum))renderAlbum(activeAlbum,tree);
+ else renderAlbumCards(tree);
+}
+function makeMoveDialog(){
+ moveDialog=document.createElement('dialog');moveDialog.className='move-file-dialog';
+ moveDialog.innerHTML='<form><h2>Di chuyển tệp</h2><p class="move-file-name"></p><label>Thư mục đích<select required></select></label><div class="row"><button type="button" class="btn ghost" data-cancel>Hủy</button><button type="submit" class="btn" data-submit>Di chuyển</button></div></form>';
+ const form=moveDialog.querySelector('form');
+ moveDialog.querySelector('[data-cancel]').onclick=()=>moveDialog.close();
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const from=moveDialog.dataset.sourceKey,selectedDestination=moveDialog.querySelector('select').value,destination=selectedDestination==='__root__'?'':selectedDestination,submit=moveDialog.querySelector('[data-submit]');
+  const target=(destination?destination.replace(/\/?$/,'/'):'')+keyName(from);
+  if(target===from){toast('Tệp đang nằm trong thư mục đã chọn.');return}
+  submit.disabled=true;
+  try{
+   const tree=await loadTree();
+   if(tree.files.some(file=>file.key===target)){throw Error('Thư mục đích đã có tệp cùng tên. Hãy đổi tên tệp trước khi di chuyển.')}
+   await window.mongDrive.api('/api/drive/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from,to:target,folder:false})});
+   moveDialog.close();toast('Đã di chuyển tệp đến '+(destination?albumLabel(destination):'Thư mục gốc')+'.');treeCache=null;
+   try{await window.mongDrive.refresh();renderGallery(await loadTree(true))}
+   catch(error){console.error('Tệp đã di chuyển nhưng không thể làm mới thư viện:',error);toast('Đã di chuyển tệp nhưng không thể làm mới danh sách: '+error.message)}
+  }catch(error){toast('Không thể di chuyển tệp: '+error.message)}
+  finally{submit.disabled=false}
+ });
+ document.body.append(moveDialog);
+}
+async function openMoveDialog(key,name){
+ try{
+  const tree=await loadTree(true);
+  const select=moveDialog.querySelector('select');select.replaceChildren();
+  const current=parentPrefix(key),folders=new Set(tree.folders);
+  folders.add('');for(const file of tree.files){const parent=parentPrefix(file.key);if(parent)folders.add(parent)}
+  for(const folder of [...folders].sort((a,b)=>a.localeCompare(b))){
+   const option=document.createElement('option');option.value=folder||'__root__';option.textContent=folder?folder.slice(0,-1):'Thư mục gốc';option.disabled=folder===current;select.append(option);
+  }
+  const first=[...select.options].find(option=>!option.disabled);
+  if(!first){toast('Không có thư mục đích khác để di chuyển tệp này.');return}
+  select.value=first.value;moveDialog.dataset.sourceKey=key;moveDialog.querySelector('.move-file-name').textContent=name;
+  moveDialog.showModal();
+ }catch(error){toast('Không thể tải danh sách thư mục: '+error.message)}
+}
+function addMoveButtons(){
+ for(const row of document.querySelectorAll('#fileList .drive-entry')){
+  const checkbox=row.querySelector('[data-select-file]'),actions=row.querySelector('.drive-entry-actions');
+  if(!checkbox||!actions||actions.querySelector('[data-move-file]'))continue;
+  const button=document.createElement('button');button.type='button';button.dataset.moveFile='';button.textContent='Di chuyển';
+  button.onclick=()=>openMoveDialog(checkbox.dataset.fileKey,row.querySelector('.drive-entry-body b')?.textContent||keyName(checkbox.dataset.fileKey));
+  const rename=actions.querySelector('[data-rename]');actions.insertBefore(button,rename||null);
+ }
+}
+function observeDriveFiles(){
+ const fileList=$('fileList');if(!fileList)return;
+ new MutationObserver(addMoveButtons).observe(fileList,{childList:true,subtree:true});
+ addMoveButtons();
+}
+function installPhotoNavigation(){
+ const button=document.querySelector('#nav [data-page="photos"]');
+ button?.addEventListener('click',async()=>{
+  try{renderGallery(await loadTree(true))}
+  catch(error){const empty=document.createElement('div');empty.className='drive-empty';empty.dataset.photoAlbumContent='';empty.textContent='Không thể tải thư viện: '+error.message;photoList.replaceChildren(empty)}
+ });
+ new MutationObserver(()=>{
+  if($('photos').classList.contains('hidden')||photoList.querySelector('[data-photo-album-content]'))return;
+  treeCache=null;
+  loadTree(true).then(renderGallery).catch(error=>{
+   const empty=document.createElement('div');empty.className='drive-empty';empty.dataset.photoAlbumContent='';empty.textContent='Không thể tải thư viện: '+error.message;photoList.replaceChildren(empty);
+  });
+ }).observe(photoList,{childList:true});
+}
+style();
+makeMoveDialog();
+observeDriveFiles();
+installPhotoNavigation();
+})();
