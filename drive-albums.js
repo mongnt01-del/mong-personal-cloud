@@ -71,7 +71,7 @@ function mediaByAlbum(tree){
 function albumLabel(key){return key?keyName(key):'Thư mục gốc'}
 function loadThumbnail(file,image){
  if(!window.mongDrive?.getThumbnail)return;
- window.mongDrive.getThumbnail(file.key).then(url=>{if(image.isConnected)image.src=url}).catch(error=>{if(image.isConnected)image.title='Không thể tải ảnh xem trước';console.error('Không thể tải ảnh xem trước album:',error)});
+ window.mongDrive.getThumbnail(file.key,720,0.9).then(url=>{if(image.isConnected)image.src=url}).catch(error=>{if(image.isConnected)image.title='Không thể tải ảnh xem trước';console.error('Không thể tải ảnh xem trước album:',error)});
 }
 function renderAlbumCards(tree){
  activeAlbum=null;
