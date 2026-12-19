@@ -19,6 +19,8 @@ const isVideo=file=>String(file.type||'').toLowerCase().startsWith('video/')||/\
 function style(){
  const css=document.createElement('style');
  css.textContent='.photo-album-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}.photo-album-card{display:block;width:100%;padding:0;overflow:hidden;text-align:left;border:1px solid #e1e8f0;border-radius:14px;background:#fff;color:#17233e}.photo-album-card:hover{border-color:#7184e8;box-shadow:0 6px 20px #17233e14}.photo-album-cover{height:150px;display:grid;place-items:center;overflow:hidden;background:#eef2f8;color:#718096;font-size:42px}.photo-album-cover img{width:100%;height:100%;object-fit:cover}.photo-album-info{display:grid;gap:4px;padding:12px}.photo-album-info small,.photo-media-name{color:#718096;overflow-wrap:anywhere}.photo-album-detail{display:grid;gap:14px}.photo-album-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.photo-album-heading h3{margin:0}.photo-media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}.photo-media-card{display:grid;gap:10px;padding:10px;border:1px solid #e1e8f0;border-radius:13px;background:#fff}.photo-media-preview{height:145px;display:grid;place-items:center;overflow:hidden;border-radius:9px;background:#eef2f8;color:#718096;font-size:40px}.photo-media-preview img{width:100%;height:100%;object-fit:cover}.photo-media-actions{display:flex;gap:8px;flex-wrap:wrap}.photo-media-actions button{border:0;border-radius:8px;padding:8px 10px;background:#eef2ff;color:#3849a4}.photo-media-actions button:disabled{opacity:.65;cursor:default}.photo-video-placeholder{display:grid;justify-items:center;gap:3px}.photo-video-placeholder small{font-size:11px;letter-spacing:.08em}.move-file-dialog{border:0;border-radius:16px;padding:24px;width:min(460px,calc(100% - 24px));box-shadow:0 22px 90px #0d183d44}.move-file-dialog::backdrop{background:#0b153780}.move-file-dialog form{display:grid;gap:14px}.move-file-dialog label{display:grid;gap:6px;font-size:13px;font-weight:700}.move-file-dialog select{width:100%;padding:11px;border:1px solid #dbe2ef;border-radius:9px;background:white;color:#17233e}.move-file-dialog .row{justify-content:flex-end}.move-file-dialog .move-file-name{overflow-wrap:anywhere;color:#64748b;font-size:13px}@media(max-width:560px){.photo-album-grid,.photo-media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.photo-album-cover{height:120px}.photo-media-preview{height:110px}}@media(prefers-color-scheme:dark){.photo-album-card,.photo-media-card{background:#1e293b;color:#e5eaf5;border-color:#334155}.photo-album-cover,.photo-media-preview{background:#26334a}.move-file-dialog{background:#1e293b;color:#e5eaf5}.move-file-dialog select{background:#172033;color:#fff;border-color:#475569}}';
+ css.textContent+='.photo-media-card{position:relative}.photo-media-preview{width:100%;padding:0;border:0;cursor:pointer}.photo-media-preview:focus-visible{outline:3px solid #a5b4fc;outline-offset:2px}.photo-media-title{display:flex;align-items:center;justify-content:space-between;gap:8px}.photo-media-cover-badge{flex:0 0 auto;padding:4px 7px;border-radius:8px;background:#e8efff;color:#465cc0;font-size:11px}.photo-media-menu-trigger{position:absolute;top:14px;right:14px;z-index:2;width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:50%;background:#fff;color:#26344f;font-size:23px;line-height:1;box-shadow:0 2px 8px #0003}.photo-media-menu{position:absolute;top:54px;right:14px;z-index:3;min-width:205px;padding:5px;border:1px solid #dbe2ef;border-radius:10px;background:#fff;box-shadow:0 8px 24px #17233e24}.photo-media-menu[hidden]{display:none}.photo-media-menu button{width:100%;padding:10px;text-align:left;border:0;border-radius:7px;background:transparent;color:#26344f}.photo-media-menu button:hover{background:#eef2ff}@media(prefers-color-scheme:dark){.photo-media-cover-badge{background:#30415e;color:#dce6ff}.photo-media-menu-trigger{background:#30415e;color:#fff}.photo-media-menu{background:#1e293b;border-color:#475569}.photo-media-menu button{color:#e5eaf5}.photo-media-menu button:hover{background:#30415e}}';
+ css.textContent+='.photo-media-menu button[data-danger]{color:#ad2929}.photo-media-menu button[data-danger]:hover{background:#fee2e2}@media(prefers-color-scheme:dark){.photo-media-menu button[data-danger]{color:#fca5a5}.photo-media-menu button[data-danger]:hover{background:#4b2730}}';
  document.head.append(css);
 }
 async function loadTree(force){
@@ -103,20 +105,27 @@ function renderAlbum(folder,tree){
  const grid=document.createElement('div');grid.className='photo-media-grid';
  for(const file of files){
   const card=document.createElement('article');card.className='photo-media-card';
-  const preview=document.createElement('div');preview.className='photo-media-preview';
+  const preview=document.createElement('button');preview.type='button';preview.className='photo-media-preview';preview.setAttribute('aria-label','Xem '+keyName(file.key));preview.onclick=()=>window.mongDrive.viewFile(file.key,keyName(file.key),String(file.type||''));
   if(isImage(file)){const image=document.createElement('img');image.alt=keyName(file.key);preview.append(image);loadThumbnail(file,image)}
   else{const video=document.createElement('div');video.className='photo-video-placeholder';video.innerHTML='<span aria-hidden="true">🎬</span><small>VIDEO</small>';preview.append(video)}
-  const name=document.createElement('strong');name.className='photo-media-name';name.textContent=keyName(file.key);
-  const actions=document.createElement('div');actions.className='photo-media-actions';
-  const view=document.createElement('button');view.type='button';view.textContent='Xem';view.onclick=()=>window.mongDrive.viewFile(file.key,keyName(file.key),String(file.type||''),view);
-  actions.append(view);
+  const title=document.createElement('div');title.className='photo-media-title';
+  const name=document.createElement('strong');name.className='photo-media-name';name.textContent=keyName(file.key);title.append(name);
+  const isCover=isImage(file)&&albumCovers[folder]===file.key;
+  if(isCover){const badge=document.createElement('span');badge.className='photo-media-cover-badge';badge.textContent='Ảnh đại diện';title.append(badge)}
+  const menuButton=document.createElement('button');menuButton.type='button';menuButton.className='photo-media-menu-trigger';menuButton.textContent='⋮';menuButton.setAttribute('aria-label','Tùy chọn '+keyName(file.key));menuButton.setAttribute('aria-haspopup','menu');menuButton.setAttribute('aria-expanded','false');
+  const menu=document.createElement('div');menu.className='photo-media-menu';menu.setAttribute('role','menu');menu.hidden=true;
+  let coverAction=null;
   if(isImage(file)){
-   const isCover=albumCovers[folder]===file.key;
-   const cover=document.createElement('button');cover.type='button';cover.textContent=isCover?'Ảnh đại diện':'Đặt làm ảnh đại diện';cover.disabled=isCover;
-   cover.onclick=()=>{const previous=albumCovers[folder];albumCovers[folder]=file.key;try{localStorage.setItem(COVER_KEY,JSON.stringify(albumCovers));toast('Đã cập nhật ảnh đại diện album');renderGallery(tree)}catch(error){if(previous===undefined)delete albumCovers[folder];else albumCovers[folder]=previous;toast('Không thể lưu ảnh đại diện: '+error.message)}};
-   actions.append(cover);
+   coverAction=document.createElement('button');coverAction.type='button';coverAction.setAttribute('role','menuitem');coverAction.textContent=isCover?'Ảnh đại diện hiện tại':'Đặt làm ảnh đại diện album';coverAction.disabled=isCover;
+   coverAction.onclick=()=>{const previous=albumCovers[folder];albumCovers[folder]=file.key;try{localStorage.setItem(COVER_KEY,JSON.stringify(albumCovers));toast('Đã cập nhật ảnh đại diện album');renderGallery(tree)}catch(error){if(previous===undefined)delete albumCovers[folder];else albumCovers[folder]=previous;toast('Không thể lưu ảnh đại diện: '+error.message)}};
   }
-  card.append(preview,name,actions);grid.append(card);
+  const download=document.createElement('button');download.type='button';download.setAttribute('role','menuitem');download.textContent='Tải xuống';download.onclick=()=>{menu.hidden=true;menuButton.setAttribute('aria-expanded','false');window.mongDrive.download(file.key,keyName(file.key),null)};
+  const remove=document.createElement('button');remove.type='button';remove.setAttribute('role','menuitem');remove.dataset.danger='';remove.textContent='Xóa';remove.onclick=()=>{menu.hidden=true;menuButton.setAttribute('aria-expanded','false');window.mongDrive.deleteObject(file.key)};
+  menu.append(download,remove);
+  if(coverAction)menu.prepend(coverAction);
+  menuButton.onclick=event=>{event.stopPropagation();const wasOpen=!menu.hidden;document.querySelectorAll('.photo-media-menu').forEach(other=>{other.hidden=true;other.previousElementSibling?.setAttribute('aria-expanded','false')});menu.hidden=wasOpen;menuButton.setAttribute('aria-expanded',String(!wasOpen))};
+  card.append(menuButton,menu);
+  card.append(preview,title);grid.append(card);
  }
  photoList.replaceChildren(heading,grid);
 }
