@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const COVER_KEY='mong_personal_cloud_album_covers_v1';
 const photoList=$('photoList');
-let treeCache=null,treePromise=null,activeAlbum=null,moveDialog=null,albumCovers={};
+let treeCache=null,treePromise=null,activeAlbum=null,moveDialog=null,queuedMoveKeys=[],albumCovers={};
 try{
  const saved=JSON.parse(localStorage.getItem(COVER_KEY)||'{}');
  if(saved&&typeof saved==='object'&&!Array.isArray(saved))albumCovers=saved;
@@ -134,34 +134,47 @@ function makeMoveDialog(){
  moveDialog.querySelector('[data-cancel]').onclick=()=>moveDialog.close();
  form.addEventListener('submit',async event=>{
   event.preventDefault();
-  const from=moveDialog.dataset.sourceKey,selectedDestination=moveDialog.querySelector('select').value,destination=selectedDestination==='__root__'?'':selectedDestination,submit=moveDialog.querySelector('[data-submit]');
-  const target=(destination?destination.replace(/\/?$/,'/'):'')+keyName(from);
-  if(target===from){toast('Tệp đang nằm trong thư mục đã chọn.');return}
+  const fromKeys=queuedMoveKeys.slice(),selectedDestination=moveDialog.querySelector('select').value,destination=selectedDestination==='__root__'?'':selectedDestination,submit=moveDialog.querySelector('[data-submit]');
+  const moves=fromKeys.map(from=>({from,to:(destination?destination.replace(/\/?$/,'/'):'')+keyName(from)}));
+  if(moves.some(move=>move.from===move.to)){toast('Tệp đang nằm trong thư mục đã chọn.');return}
   submit.disabled=true;
   try{
    const tree=await loadTree();
-   if(tree.files.some(file=>file.key===target)){throw Error('Thư mục đích đã có tệp cùng tên. Hãy đổi tên tệp trước khi di chuyển.')}
-   await window.mongDrive.api('/api/drive/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from,to:target,folder:false})});
-   moveDialog.close();toast('Đã di chuyển tệp đến '+(destination?albumLabel(destination):'Thư mục gốc')+'.');treeCache=null;
-   try{await window.mongDrive.refresh();renderGallery(await loadTree(true))}
-   catch(error){console.error('Tệp đã di chuyển nhưng không thể làm mới thư viện:',error);toast('Đã di chuyển tệp nhưng không thể làm mới danh sách: '+error.message)}
+   const sources=new Set(fromKeys),moved=[],errors=[];
+   for(let i=0;i<moves.length;i++){
+    const move=moves[i];
+    moveDialog.querySelector('.move-file-name').textContent='Đang di chuyển '+(i+1)+'/'+moves.length+': '+keyName(move.from);
+    if(tree.files.some(file=>file.key===move.to&&!sources.has(file.key))){errors.push(keyName(move.from)+': thư mục đích đã có tệp cùng tên.');continue}
+    try{
+     await window.mongDrive.api('/api/drive/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:move.from,to:move.to,folder:false})});
+     moved.push(move.from);
+    }catch(error){errors.push(keyName(move.from)+': '+error.message)}
+   }
+   moveDialog.close();
+   const destinationName=destination?albumLabel(destination):'Thư mục gốc';
+   if(moved.length){toast('Đã di chuyển '+moved.length+'/'+moves.length+' tệp đến '+destinationName+'.');treeCache=null}
+   if(errors.length){$('driveBulkStatus').textContent='Di chuyển '+moved.length+'/'+moves.length+' tệp. Lỗi: '+errors.join(' | ');toast('Một số tệp chưa di chuyển được; xem chi tiết trong thanh thao tác.')}
+   if(moved.length){
+    try{await window.mongDrive.refresh();renderGallery(await loadTree(true))}
+    catch(error){console.error('Tệp đã di chuyển nhưng không thể làm mới thư viện:',error);toast('Đã di chuyển tệp nhưng không thể làm mới danh sách: '+error.message)}
+   }
   }catch(error){toast('Không thể di chuyển tệp: '+error.message)}
   finally{submit.disabled=false}
  });
  document.body.append(moveDialog);
 }
-async function openMoveDialog(key,name){
+async function openMoveDialog(keys,names){
  try{
   const tree=await loadTree(true);
   const select=moveDialog.querySelector('select');select.replaceChildren();
-  const current=parentPrefix(key),folders=new Set(tree.folders);
+  const current=parentPrefix(keys[0]),folders=new Set(tree.folders);
   folders.add('');for(const file of tree.files){const parent=parentPrefix(file.key);if(parent)folders.add(parent)}
   for(const folder of [...folders].sort((a,b)=>a.localeCompare(b))){
    const option=document.createElement('option');option.value=folder||'__root__';option.textContent=folder?folder.slice(0,-1):'Thư mục gốc';option.disabled=folder===current;select.append(option);
   }
   const first=[...select.options].find(option=>!option.disabled);
   if(!first){toast('Không có thư mục đích khác để di chuyển tệp này.');return}
-  select.value=first.value;moveDialog.dataset.sourceKey=key;moveDialog.querySelector('.move-file-name').textContent=name;
+  queuedMoveKeys=keys.slice();select.value=first.value;moveDialog.querySelector('.move-file-name').textContent=keys.length===1?names[0]:'Di chuyển '+keys.length+' tệp đã chọn';
   moveDialog.showModal();
  }catch(error){toast('Không thể tải danh sách thư mục: '+error.message)}
 }
@@ -170,9 +183,30 @@ function addMoveButtons(){
   const checkbox=row.querySelector('[data-select-file]'),actions=row.querySelector('.drive-entry-actions');
   if(!checkbox||!actions||actions.querySelector('[data-move-file]'))continue;
   const button=document.createElement('button');button.type='button';button.dataset.moveFile='';button.textContent='Di chuyển';
-  button.onclick=()=>openMoveDialog(checkbox.dataset.fileKey,row.querySelector('.drive-entry-body b')?.textContent||keyName(checkbox.dataset.fileKey));
+  button.onclick=()=>openMoveDialog([checkbox.dataset.fileKey],[row.querySelector('.drive-entry-body b')?.textContent||keyName(checkbox.dataset.fileKey)]);
   const rename=actions.querySelector('[data-rename]');actions.insertBefore(button,rename||null);
  }
+}
+function installBulkMove(){
+ const actions=$('driveBulkActions'),buttons=actions?.querySelector('.drive-bulk-buttons');
+ if(!buttons)return;
+ const move=document.createElement('button');move.type='button';move.className='btn ghost';move.id='moveSelectedBtn';move.textContent='Di chuyển đã chọn';move.disabled=true;
+ const deleteButton=$('deleteSelectedBtn');buttons.insertBefore(move,deleteButton||null);
+ const update=()=>{
+  const selected=[...document.querySelectorAll('#fileList [data-select-file]:checked')];
+  move.disabled=!selected.length||$('downloadSelectedBtn').disabled;
+ };
+ move.onclick=()=>{
+  const selected=[...document.querySelectorAll('#fileList [data-select-file]:checked')];
+  if(!selected.length)return;
+  const keys=selected.map(box=>box.dataset.fileKey).filter(Boolean);
+  const names=selected.map(box=>box.closest('.drive-entry')?.querySelector('.drive-entry-body b')?.textContent||keyName(box.dataset.fileKey));
+  openMoveDialog(keys,names);
+ };
+ $('fileList').addEventListener('change',update);
+ $('selectAllFiles').addEventListener('change',update);
+ new MutationObserver(update).observe($('fileList'),{childList:true,subtree:true});
+ update();
 }
 function observeDriveFiles(){
  const fileList=$('fileList');if(!fileList)return;
@@ -196,5 +230,6 @@ function installPhotoNavigation(){
 style();
 makeMoveDialog();
 observeDriveFiles();
+installBulkMove();
 installPhotoNavigation();
 })();
