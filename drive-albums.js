@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const COVER_KEY='mong_personal_cloud_album_covers_v1';
 const photoList=$('photoList');
-let treeCache=null,treePromise=null,activeAlbum=null,moveDialog=null,queuedMoveKeys=[],albumCovers={};
+let treeCache=null,treeCacheAt=0,treePromise=null,galleryRefresh=null,activeAlbum=null,moveDialog=null,queuedMoveKeys=[],albumCovers={};
 try{
  const saved=JSON.parse(localStorage.getItem(COVER_KEY)||'{}');
  if(saved&&typeof saved==='object'&&!Array.isArray(saved))albumCovers=saved;
@@ -21,11 +21,12 @@ function style(){
  css.textContent='.photo-album-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}.photo-album-card{display:block;width:100%;padding:0;overflow:hidden;text-align:left;border:1px solid #e1e8f0;border-radius:14px;background:#fff;color:#17233e}.photo-album-card:hover{border-color:#7184e8;box-shadow:0 6px 20px #17233e14}.photo-album-cover{height:150px;display:grid;place-items:center;overflow:hidden;background:#eef2f8;color:#718096;font-size:42px}.photo-album-cover img{width:100%;height:100%;object-fit:cover}.photo-album-info{display:grid;gap:4px;padding:12px}.photo-album-info small,.photo-media-name{color:#718096;overflow-wrap:anywhere}.photo-album-detail{display:grid;gap:14px}.photo-album-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.photo-album-heading h3{margin:0}.photo-media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}.photo-media-card{display:grid;gap:10px;padding:10px;border:1px solid #e1e8f0;border-radius:13px;background:#fff}.photo-media-preview{height:145px;display:grid;place-items:center;overflow:hidden;border-radius:9px;background:#eef2f8;color:#718096;font-size:40px}.photo-media-preview img{width:100%;height:100%;object-fit:cover}.photo-media-actions{display:flex;gap:8px;flex-wrap:wrap}.photo-media-actions button{border:0;border-radius:8px;padding:8px 10px;background:#eef2ff;color:#3849a4}.photo-media-actions button:disabled{opacity:.65;cursor:default}.photo-video-placeholder{display:grid;justify-items:center;gap:3px}.photo-video-placeholder small{font-size:11px;letter-spacing:.08em}.move-file-dialog{border:0;border-radius:16px;padding:24px;width:min(460px,calc(100% - 24px));box-shadow:0 22px 90px #0d183d44}.move-file-dialog::backdrop{background:#0b153780}.move-file-dialog form{display:grid;gap:14px}.move-file-dialog label{display:grid;gap:6px;font-size:13px;font-weight:700}.move-file-dialog select{width:100%;padding:11px;border:1px solid #dbe2ef;border-radius:9px;background:white;color:#17233e}.move-file-dialog .row{justify-content:flex-end}.move-file-dialog .move-file-name{overflow-wrap:anywhere;color:#64748b;font-size:13px}@media(max-width:560px){.photo-album-grid,.photo-media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.photo-album-cover{height:120px}.photo-media-preview{height:110px}}@media(prefers-color-scheme:dark){.photo-album-card,.photo-media-card{background:#1e293b;color:#e5eaf5;border-color:#334155}.photo-album-cover,.photo-media-preview{background:#26334a}.move-file-dialog{background:#1e293b;color:#e5eaf5}.move-file-dialog select{background:#172033;color:#fff;border-color:#475569}}';
  css.textContent+='.photo-media-card{position:relative}.photo-media-preview{width:100%;padding:0;border:0;cursor:pointer}.photo-media-preview:focus-visible{outline:3px solid #a5b4fc;outline-offset:2px}.photo-media-title{display:flex;align-items:center;justify-content:space-between;gap:8px}.photo-media-cover-badge{flex:0 0 auto;padding:4px 7px;border-radius:8px;background:#e8efff;color:#465cc0;font-size:11px}.photo-media-menu-trigger{position:absolute;top:14px;right:14px;z-index:2;width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:50%;background:#fff;color:#26344f;font-size:23px;line-height:1;box-shadow:0 2px 8px #0003}.photo-media-menu{position:absolute;top:54px;right:14px;z-index:3;min-width:205px;padding:5px;border:1px solid #dbe2ef;border-radius:10px;background:#fff;box-shadow:0 8px 24px #17233e24}.photo-media-menu[hidden]{display:none}.photo-media-menu button{width:100%;padding:10px;text-align:left;border:0;border-radius:7px;background:transparent;color:#26344f}.photo-media-menu button:hover{background:#eef2ff}@media(prefers-color-scheme:dark){.photo-media-cover-badge{background:#30415e;color:#dce6ff}.photo-media-menu-trigger{background:#30415e;color:#fff}.photo-media-menu{background:#1e293b;border-color:#475569}.photo-media-menu button{color:#e5eaf5}.photo-media-menu button:hover{background:#30415e}}';
  css.textContent+='.photo-media-menu button[data-danger]{color:#ad2929}.photo-media-menu button[data-danger]:hover{background:#fee2e2}@media(prefers-color-scheme:dark){.photo-media-menu button[data-danger]{color:#fca5a5}.photo-media-menu button[data-danger]:hover{background:#4b2730}}';
+ css.textContent+='.photo-gallery-loading{min-height:220px;display:grid;place-items:center;color:#718096}.photo-gallery-loading-state{display:flex;align-items:center;gap:10px;padding:20px;text-align:center}.photo-gallery-spinner{width:20px;height:20px;border:3px solid #d5deeb;border-top-color:#4259d4;border-radius:50%;animation:photo-gallery-spin .8s linear infinite}@keyframes photo-gallery-spin{to{transform:rotate(360deg)}}@media(prefers-color-scheme:dark){.photo-gallery-spinner{border-color:#475569;border-top-color:#a5b4fc}}';
  document.head.append(css);
 }
 async function loadTree(force){
  if(treePromise)return treePromise;
- if(!force&&treeCache)return treeCache;
+ if(!force&&treeCache&&Date.now()-treeCacheAt<60000)return treeCache;
  if(!window.mongDrive?.api)throw Error('My Drive chưa sẵn sàng.');
  const run=(async()=>{
   const pending=[''],visited=new Set(),folders=new Set(['']),files=[],seenFiles=new Set();
@@ -51,11 +52,60 @@ async function loadTree(force){
     }
    }
   }
-  treeCache={files,folders:[...folders].sort((a,b)=>a.localeCompare(b))};
+  treeCache={files,folders:[...folders].sort((a,b)=>a.localeCompare(b))};treeCacheAt=Date.now();
   return treeCache;
  })();
  treePromise=run;
  try{return await run}finally{treePromise=null}
+}
+function getCoreCachedTree(allowStale=false){
+ const drive=window.mongDrive,files=drive?.allFiles;
+ if(!drive?.libraryScannedAt||(!allowStale&&Date.now()-drive.libraryScannedAt>60000)||!Array.isArray(files))return null;
+ const folders=new Set(['']);
+ for(const file of files){const parent=parentPrefix(file.key||file.name);if(parent)folders.add(parent)}
+ return{files,folders:[...folders].sort((a,b)=>a.localeCompare(b)),scannedAt:drive.libraryScannedAt};
+}
+function getGalleryCache(){
+ const core=getCoreCachedTree(true);
+ if(treeCache&&(!core||treeCacheAt>=core.scannedAt))return{tree:treeCache,stale:Date.now()-treeCacheAt>=60000};
+ return core?{tree:core,stale:Date.now()-core.scannedAt>=60000}:null;
+}
+function showCachedGallery(cache){
+ treeCache=cache.tree;
+ if(cache.tree.scannedAt)treeCacheAt=cache.tree.scannedAt;
+ else if(!treeCacheAt)treeCacheAt=Date.now();
+ renderGallery(cache.tree);
+ if(cache.stale)refreshGalleryInBackground();
+}
+function refreshGalleryInBackground(){
+ if(galleryRefresh)return galleryRefresh;
+ const run=(async()=>{
+  try{
+   await window.mongDrive.syncLibrary(true);
+   const tree=getCoreCachedTree();
+   if(tree){treeCache=tree;treeCacheAt=tree.scannedAt;if(!$('photos').classList.contains('hidden'))renderGallery(tree)}
+  }catch(error){console.error('Không thể làm mới thư viện ảnh:',error)}
+ })();
+ galleryRefresh=run.finally(()=>{galleryRefresh=null});
+ return galleryRefresh;
+}
+async function loadCoreTree(){
+ await window.mongDrive.syncLibrary();
+ const tree=getCoreCachedTree();
+ if(!tree)throw Error('Thư viện chưa đồng bộ xong.');
+ return tree;
+}
+function renderGalleryLoading(){
+ const subtitle=document.querySelector('#photos .panel>.muted');
+ if(subtitle)subtitle.textContent='Đang đồng bộ ảnh và video từ My Drive…';
+ photoList.className='photo-gallery-loading';
+ const state=document.createElement('div');state.className='photo-gallery-loading-state';state.dataset.photoAlbumContent='';
+ const spinner=document.createElement('span');spinner.className='photo-gallery-spinner';spinner.setAttribute('aria-hidden','true');
+ const label=document.createElement('span');label.textContent='Đang tải thư viện ảnh…';
+ state.append(spinner,label);photoList.replaceChildren(state);
+}
+function renderGalleryError(error){
+ const empty=document.createElement('div');empty.className='drive-empty';empty.dataset.photoAlbumContent='';empty.textContent='Không thể tải thư viện: '+error.message;photoList.replaceChildren(empty);
 }
 function mediaByAlbum(tree){
  const albums=new Map();
@@ -161,7 +211,7 @@ function makeMoveDialog(){
    }
    moveDialog.close();
    const destinationName=destination?albumLabel(destination):'Thư mục gốc';
-   if(moved.length){toast('Đã di chuyển '+moved.length+'/'+moves.length+' tệp đến '+destinationName+'.');treeCache=null}
+   if(moved.length){toast('Đã di chuyển '+moved.length+'/'+moves.length+' tệp đến '+destinationName+'.');treeCache=null;treeCacheAt=0}
    if(errors.length){$('driveBulkStatus').textContent='Di chuyển '+moved.length+'/'+moves.length+' tệp. Lỗi: '+errors.join(' | ');toast('Một số tệp chưa di chuyển được; xem chi tiết trong thanh thao tác.')}
    if(moved.length){
     try{await window.mongDrive.refresh();renderGallery(await loadTree(true))}
@@ -225,15 +275,18 @@ function observeDriveFiles(){
 function installPhotoNavigation(){
  const button=document.querySelector('#nav [data-page="photos"]');
  button?.addEventListener('click',async()=>{
-  try{renderGallery(await loadTree(true))}
-  catch(error){const empty=document.createElement('div');empty.className='drive-empty';empty.dataset.photoAlbumContent='';empty.textContent='Không thể tải thư viện: '+error.message;photoList.replaceChildren(empty)}
+  const cached=getGalleryCache();
+  if(cached){showCachedGallery(cached);return}
+  renderGalleryLoading();
+  try{const tree=await loadCoreTree();treeCache=tree;treeCacheAt=Date.now();renderGallery(tree)}
+  catch(error){renderGalleryError(error)}
  });
  new MutationObserver(()=>{
   if($('photos').classList.contains('hidden')||photoList.querySelector('[data-photo-album-content]'))return;
-  treeCache=null;
-  loadTree(true).then(renderGallery).catch(error=>{
-   const empty=document.createElement('div');empty.className='drive-empty';empty.dataset.photoAlbumContent='';empty.textContent='Không thể tải thư viện: '+error.message;photoList.replaceChildren(empty);
-  });
+  const cached=getGalleryCache();
+  if(cached){showCachedGallery(cached);return}
+  renderGalleryLoading();treeCache=null;treeCacheAt=0;
+  loadCoreTree().then(tree=>{treeCache=tree;treeCacheAt=Date.now();renderGallery(tree)}).catch(renderGalleryError);
  }).observe(photoList,{childList:true});
 }
 style();
