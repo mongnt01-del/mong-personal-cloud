@@ -288,128 +288,102 @@ async function downloadItem(env, key) {
 }
 
 async function backblazeRequest(env, authorization, path, options = {}) {
-  let response = await fetch(`${env.BACKBLAZE_API_URL}${path}`, {
-    ...options,
-    headers: {
-      Authorization: authorization,
-      ...(options.headers || {})
-    }
-  });
-  if (!response.ok && response.status === 404 && path === '/api/drive/list?prefix=') {
-    response = await fetch(`${env.BACKBLAZE_API_URL}/api/drive/list`, {
+  const candidates = path === '/api/drive/list?prefix='
+    ? ['/api/drive/list?prefix=', '/api/drive/list']
+    : [path];
+  const attempts = [];
+  let response;
+  let text = '';
+
+  for (const candidate of candidates) {
+    response = await fetch(`${env.BACKBLAZE_API_URL}${candidate}`, {
       ...options,
       headers: {
         Authorization: authorization,
         ...(options.headers || {})
       }
     });
+    text = await response.text();
+    attempts.push({ url: candidate, status: response.status, body: text.slice(0, 500) });
+    if (response.ok) break;
   }
-  const text = await response.text();
+
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch {}
-  if (!response.ok) throw new Error(data.error || data.message || `Backblaze loi (${response.status}).`);
+  if (!response.ok) {
+    const error = new Error(data.error || data.message || `Backblaze loi (${response.status}).`);
+    error.attempts = attempts;
+    throw error;
+  }
   return data;
 }
 
-async function migrateBackblaze(env, authorization) {
+async function scanBackblaze(env, authorization) {
   const pending = [''];
   const visited = new Set();
   const files = [];
-
-  try {
-    while (pending.length) {
-      const prefix = pending.shift();
-      if (visited.has(prefix)) continue;
-      visited.add(prefix);
-
-      const data = await backblazeRequest(
-        env,
-        authorization,
-        `/api/drive/list?prefix=${encodeURIComponent(prefix)}`
-      );
-
-      for (const file of data.files || []) {
-        const key = String(file.key || file.name || '');
-        if (key) files.push({
-          key: prefix && !key.startsWith(prefix) ? prefix + key : key,
-          name: String(file.name || key.split('/').pop()),
-          type: String(file.type || 'application/octet-stream')
-        });
-      }
-
-      for (const folder of data.folders || []) {
-        const child = String(folder || '');
-        if (child && child !== prefix && !visited.has(child)) pending.push(child);
-      }
-    }
-  } catch (error) {
-    console.error('Backblaze migration scan failed:', error.message);
-    return {
-      total: 0,
-      migrated: 0,
-      errors: [{ key: 'Backblaze scan', error: error.message }]
-    };
-  }
-
-  const migrated = [];
-  const errors = [];
-
-  for (let index = 0; index < files.length; index++) {
-    const file = files[index];
-    try {
-      const response = await fetch(
-        `${env.BACKBLAZE_API_URL}/api/drive/download?key=${encodeURIComponent(file.key)}`,
-        { headers: { Authorization: authorization } }
-      );
-      if (!response.ok) throw new Error(`Khong the tai Backblaze (${response.status}).`);
-
-      const bytes = await response.arrayBuffer();
-      const contentType = response.headers.get('Content-Type') || file.type || 'application/octet-stream';
-      const parts = file.key.replace(/^\/+/, '').split('/');
-      const name = parts.pop();
-      const parentId = await resolveFolder(env, parts.join('/'));
-
-      const existing = await findItem(env, file.key);
-      const boundary = 'mong_personal_cloud_migration_boundary';
-      const metadata = { name, parents: [parentId], mimeType: contentType };
-      const metadataBytes = new TextEncoder().encode(
-        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`
-      );
-      const closingBytes = new TextEncoder().encode(`\r\n--${boundary}--`);
-      const body = new Uint8Array(metadataBytes.length + bytes.byteLength + closingBytes.length);
-      body.set(metadataBytes, 0);
-      body.set(new Uint8Array(bytes), metadataBytes.length);
-      body.set(closingBytes, metadataBytes.length + bytes.byteLength);
-
-      const path = existing?.id
-        ? `/upload/drive/v3/files/${encodeURIComponent(existing.id)}?uploadType=multipart&fields=id,name,size`
-        : `/upload/drive/v3/files?uploadType=multipart&fields=id,name,size`;
-      const accessToken = await getAccessToken(env);
-      const uploadResponse = await fetch(`${DRIVE_API}${path}`, {
-        method: existing?.id ? 'PATCH' : 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': `multipart/related; boundary=${boundary}`
-        },
-        body
+  while (pending.length) {
+    const prefix = pending.shift();
+    if (visited.has(prefix)) continue;
+    visited.add(prefix);
+    const data = await backblazeRequest(env, authorization, `/api/drive/list?prefix=${encodeURIComponent(prefix)}`);
+    for (const file of data.files || []) {
+      const key = String(file.key || file.name || '');
+      if (key) files.push({
+        key: prefix && !key.startsWith(prefix) ? prefix + key : key,
+        name: String(file.name || key.split('/').pop()),
+        type: String(file.type || 'application/octet-stream')
       });
-
-      if (!uploadResponse.ok) {
-        const uploadText = await uploadResponse.text();
-        throw new Error(uploadText || `Upload Google Drive loi (${uploadResponse.status}).`);
-      }
-
-      migrated.push(file.key);
-    } catch (error) {
-      errors.push({ key: file.key, error: error.message });
+    }
+    for (const folder of data.folders || []) {
+      const child = String(folder || '');
+      if (child && child !== prefix && !visited.has(child)) pending.push(child);
     }
   }
+  return files;
+}
 
-  return {
-    total: files.length,
-    migrated: migrated.length,
-    errors
-  };
+async function migrateBackblazeFile(env, authorization, file) {
+  const response = await fetch(
+    `${env.BACKBLAZE_API_URL}/api/drive/download?key=${encodeURIComponent(file.key)}`,
+    { headers: { Authorization: authorization } }
+  );
+  if (!response.ok) throw new Error(`Khong the tai Backblaze (${response.status}).`);
+
+  const bytes = await response.arrayBuffer();
+  const contentType = response.headers.get('Content-Type') || file.type || 'application/octet-stream';
+  const parts = file.key.replace(/^\/+/, '').split('/');
+  const name = parts.pop();
+  const parentId = await resolveFolder(env, parts.join('/'));
+  const existing = await findItem(env, file.key);
+  const boundary = 'mong_personal_cloud_migration_boundary';
+  const metadata = { name, parents: [parentId], mimeType: contentType };
+  const metadataBytes = new TextEncoder().encode(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`
+  );
+  const closingBytes = new TextEncoder().encode(`\r\n--${boundary}--`);
+  const body = new Uint8Array(metadataBytes.length + bytes.byteLength + closingBytes.length);
+  body.set(metadataBytes, 0);
+  body.set(new Uint8Array(bytes), metadataBytes.length);
+  body.set(closingBytes, metadataBytes.length + bytes.byteLength);
+
+  const path = existing?.id
+    ? `/upload/drive/v3/files/${encodeURIComponent(existing.id)}?uploadType=multipart&fields=id,name,size`
+    : `/upload/drive/v3/files?uploadType=multipart&fields=id,name,size`;
+  const accessToken = await getAccessToken(env);
+  const uploadResponse = await fetch(`${DRIVE_API}${path}`, {
+    method: existing?.id ? 'PATCH' : 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`
+    },
+    body
+  });
+  if (!uploadResponse.ok) {
+    const uploadText = await uploadResponse.text();
+    throw new Error(uploadText || `Upload Google Drive loi (${uploadResponse.status}).`);
+  }
+  return uploadResponse.json();
 }
 
 export default {
@@ -477,7 +451,24 @@ export default {
       await requireSupabaseUser(request, env);
 
       if (url.pathname === '/api/migrate/backblaze' && request.method === 'POST') {
-        return json(await migrateBackblaze(env, authorization), 200, headers);
+        const key = url.searchParams.get('key');
+        if (key) {
+          try {
+            await migrateBackblazeFile(env, authorization, { key });
+            return json({ total: 1, migrated: 1, errors: [] }, 200, headers);
+          } catch (error) {
+            return json({ total: 1, migrated: 0, errors: [{ key, error: error.message }] }, 200, headers);
+          }
+        }
+        if (url.searchParams.get('list') === '1') {
+          try {
+            const files = await scanBackblaze(env, authorization);
+            return json({ total: files.length, files, migrated: 0, errors: [] }, 200, headers);
+          } catch (error) {
+            return json({ total: 0, files: [], migrated: 0, errors: [{ key: 'Backblaze scan', error: error.message, attempts: error.attempts || [] }] }, 200, headers);
+          }
+        }
+        return json({ error: 'Migration mode khong hop le.' }, 400, headers);
       }
 
       if (url.pathname === '/api/drive/list' && request.method === 'GET') {
