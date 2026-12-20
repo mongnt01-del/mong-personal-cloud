@@ -211,7 +211,8 @@ migrateButton.onclick=async()=>{
   migrateButton.textContent='Đang chuyển dữ liệu…';
   try{
     const result=await api('/api/migrate/backblaze',{method:'POST'});
-    toast(`Đã chuyển ${result.migrated}/${result.total} file${result.errors?.length?' với '+result.errors.length+' lỗi':''}.`);
+    const detail=result.errors?.[0]?.error;
+    toast(`Đã chuyển ${result.migrated}/${result.total} file${result.errors?.length?' với '+result.errors.length+' lỗi':''}.${detail?' '+detail:''}`);
     if(result.errors?.length)console.error('Migration errors:',result.errors);
     await refresh();
   }catch(error){toast(error.message)}
