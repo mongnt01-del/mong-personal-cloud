@@ -460,7 +460,7 @@ export default {
             return json({ total: 1, migrated: 0, errors: [{ key, error: error.message }] }, 200, headers);
           }
         }
-        if (url.searchParams.get('list') === '1') {
+        if (url.searchParams.get('list') === '1' || (!key && !url.search)) {
           try {
             const files = await scanBackblaze(env, authorization);
             return json({ total: files.length, files, migrated: 0, errors: [] }, 200, headers);
