@@ -316,30 +316,39 @@ async function migrateBackblaze(env, authorization) {
   const visited = new Set();
   const files = [];
 
-  while (pending.length) {
-    const prefix = pending.shift();
-    if (visited.has(prefix)) continue;
-    visited.add(prefix);
+  try {
+    while (pending.length) {
+      const prefix = pending.shift();
+      if (visited.has(prefix)) continue;
+      visited.add(prefix);
 
-    const data = await backblazeRequest(
-      env,
-      authorization,
-      `/api/drive/list?prefix=${encodeURIComponent(prefix)}`
-    );
+      const data = await backblazeRequest(
+        env,
+        authorization,
+        `/api/drive/list?prefix=${encodeURIComponent(prefix)}`
+      );
 
-    for (const file of data.files || []) {
-      const key = String(file.key || file.name || '');
-      if (key) files.push({
-        key: prefix && !key.startsWith(prefix) ? prefix + key : key,
-        name: String(file.name || key.split('/').pop()),
-        type: String(file.type || 'application/octet-stream')
-      });
+      for (const file of data.files || []) {
+        const key = String(file.key || file.name || '');
+        if (key) files.push({
+          key: prefix && !key.startsWith(prefix) ? prefix + key : key,
+          name: String(file.name || key.split('/').pop()),
+          type: String(file.type || 'application/octet-stream')
+        });
+      }
+
+      for (const folder of data.folders || []) {
+        const child = String(folder || '');
+        if (child && child !== prefix && !visited.has(child)) pending.push(child);
+      }
     }
-
-    for (const folder of data.folders || []) {
-      const child = String(folder || '');
-      if (child && child !== prefix && !visited.has(child)) pending.push(child);
-    }
+  } catch (error) {
+    console.error('Backblaze migration scan failed:', error.message);
+    return {
+      total: 0,
+      migrated: 0,
+      errors: [{ key: 'Backblaze scan', error: error.message }]
+    };
   }
 
   const migrated = [];
