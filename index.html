@@ -165,8 +165,9 @@ const $=id=>document.getElementById(id);
 const toast=window.mongToast;
 const API_KEY='mong_google_drive_api_url';
 const DEFAULT_API_URL='https://mong-drive-google.mong-personal-cloud-drive.workers.dev';
-let apiUrl=(localStorage.getItem(API_KEY)||window.MONG_GOOGLE_DRIVE_API_URL||DEFAULT_API_URL).replace(/\/+$/,'');
-if(apiUrl.includes('mong-drive-backblaze')){apiUrl=DEFAULT_API_URL;localStorage.setItem(API_KEY,apiUrl)}
+try{localStorage.removeItem('mong_backblaze_api_url')}catch{}
+let apiUrl=DEFAULT_API_URL;
+localStorage.setItem(API_KEY,apiUrl);
 let prefix='',listData={folders:[],files:[]},connected=false,activePreviewUrl='',allCloudFiles=[],libraryScan=null,libraryScannedAt=0,selectedKeys=new Set(),bulkRunning=false;
 const fmt=n=>n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
