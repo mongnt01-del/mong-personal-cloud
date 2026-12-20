@@ -288,13 +288,22 @@ async function downloadItem(env, key) {
 }
 
 async function backblazeRequest(env, authorization, path, options = {}) {
-  const response = await fetch(`${env.BACKBLAZE_API_URL}${path}`, {
+  let response = await fetch(`${env.BACKBLAZE_API_URL}${path}`, {
     ...options,
     headers: {
       Authorization: authorization,
       ...(options.headers || {})
     }
   });
+  if (!response.ok && response.status === 404 && path === '/api/drive/list?prefix=') {
+    response = await fetch(`${env.BACKBLAZE_API_URL}/api/drive/list`, {
+      ...options,
+      headers: {
+        Authorization: authorization,
+        ...(options.headers || {})
+      }
+    });
+  }
   const text = await response.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch {}
