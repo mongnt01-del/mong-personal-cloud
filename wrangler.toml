@@ -1,6 +1,7 @@
 name = "mong-drive-google"
 main = "worker/google-drive.js"
 compatibility_date = "2026-12-20"
+compatibility_flags = ["global_fetch_strictly_public"]
 
 [vars]
 FRONTEND_URL = "https://mongnt01-del.github.io/mong-personal-cloud/"
