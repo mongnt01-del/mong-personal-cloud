@@ -347,7 +347,13 @@ async function scanBackblaze(env, authorization) {
       }
     }
     for (const folder of data.folders || []) {
-      const child = String(folder || '');
+      const rawChild = String(folder || '').replace(/^\/+/, '').replace(/\/+$/, '');
+      const normalizedPrefix = prefix.replace(/^\/+/, '').replace(/\/+$/, '');
+      let child = rawChild;
+      if (normalizedPrefix && !rawChild.startsWith(normalizedPrefix + '/') && rawChild !== normalizedPrefix) {
+        child = normalizedPrefix + '/' + rawChild;
+      }
+      if (child) child = child + '/';
       if (child) folders.add(child);
       if (child && child !== prefix && !visited.has(child)) pending.push(child);
     }
