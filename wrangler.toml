@@ -1,0 +1,12 @@
+name = "mong-drive-google"
+main = "worker/google-drive.js"
+compatibility_date = "2026-12-20"
+
+[vars]
+FRONTEND_URL = "https://mongnt01-del.github.io/mong-personal-cloud/"
+SUPABASE_URL = "https://zuffctvepvkufqcfvlxz.supabase.co"
+SUPABASE_ANON_KEY = "sb_publishable_dInCysd9vAgKbFMEoqKUAg_BsyDHUwP"
+
+[[kv_namespaces]]
+binding = "GOOGLE_DRIVE_TOKENS"
+id = "bf26e8780e0d443f8480bfb84a1d969b"
