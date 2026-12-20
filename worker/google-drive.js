@@ -322,6 +322,7 @@ async function scanBackblaze(env, authorization) {
   const pending = [''];
   const visited = new Set();
   const files = [];
+  const folders = new Set();
   while (pending.length) {
     const prefix = pending.shift();
     if (visited.has(prefix)) continue;
@@ -337,10 +338,11 @@ async function scanBackblaze(env, authorization) {
     }
     for (const folder of data.folders || []) {
       const child = String(folder || '');
+      if (child) folders.add(child);
       if (child && child !== prefix && !visited.has(child)) pending.push(child);
     }
   }
-  return files;
+  return { files, folders: [...folders].sort((a,b)=>a.localeCompare(b)) };
 }
 
 async function migrateBackblazeFile(env, authorization, file) {
@@ -452,6 +454,15 @@ export default {
 
       if (url.pathname === '/api/migrate/backblaze' && request.method === 'POST') {
         const key = url.searchParams.get('key');
+        const folder = url.searchParams.get('folder');
+        if (folder) {
+          try {
+            await resolveFolder(env, String(folder).replace(/^\/+|\/+$/g, ''));
+            return json({ total: 1, migrated: 1, errors: [] }, 200, headers);
+          } catch (error) {
+            return json({ total: 1, migrated: 0, errors: [{ key: folder, error: error.message }] }, 200, headers);
+          }
+        }
         if (key) {
           try {
             await migrateBackblazeFile(env, authorization, { key });
@@ -462,8 +473,8 @@ export default {
         }
         if (url.searchParams.get('list') === '1' || (!key && !url.search)) {
           try {
-            const files = await scanBackblaze(env, authorization);
-            return json({ total: files.length, files, migrated: 0, errors: [] }, 200, headers);
+            const scan = await scanBackblaze(env, authorization);
+            return json({ total: scan.files.length, files: scan.files, folders: scan.folders, migrated: 0, errors: [] }, 200, headers);
           } catch (error) {
             return json({ total: 0, files: [], migrated: 0, errors: [{ key: 'Backblaze scan', error: error.message, attempts: error.attempts || [] }] }, 200, headers);
           }
