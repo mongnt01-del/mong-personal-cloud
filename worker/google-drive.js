@@ -287,6 +287,113 @@ async function downloadItem(env, key) {
   return { response, item };
 }
 
+async function backblazeRequest(env, authorization, path, options = {}) {
+  const response = await fetch(`${env.BACKBLAZE_API_URL}${path}`, {
+    ...options,
+    headers: {
+      Authorization: authorization,
+      ...(options.headers || {})
+    }
+  });
+  const text = await response.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch {}
+  if (!response.ok) throw new Error(data.error || data.message || `Backblaze loi (${response.status}).`);
+  return data;
+}
+
+async function migrateBackblaze(env, authorization) {
+  const pending = [''];
+  const visited = new Set();
+  const files = [];
+
+  while (pending.length) {
+    const prefix = pending.shift();
+    if (visited.has(prefix)) continue;
+    visited.add(prefix);
+
+    const data = await backblazeRequest(
+      env,
+      authorization,
+      `/api/drive/list?prefix=${encodeURIComponent(prefix)}`
+    );
+
+    for (const file of data.files || []) {
+      const key = String(file.key || file.name || '');
+      if (key) files.push({
+        key: prefix && !key.startsWith(prefix) ? prefix + key : key,
+        name: String(file.name || key.split('/').pop()),
+        type: String(file.type || 'application/octet-stream')
+      });
+    }
+
+    for (const folder of data.folders || []) {
+      const child = String(folder || '');
+      if (child && child !== prefix && !visited.has(child)) pending.push(child);
+    }
+  }
+
+  const migrated = [];
+  const errors = [];
+
+  for (let index = 0; index < files.length; index++) {
+    const file = files[index];
+    try {
+      const response = await fetch(
+        `${env.BACKBLAZE_API_URL}/api/drive/download?key=${encodeURIComponent(file.key)}`,
+        { headers: { Authorization: authorization } }
+      );
+      if (!response.ok) throw new Error(`Khong the tai Backblaze (${response.status}).`);
+
+      const bytes = await response.arrayBuffer();
+      const contentType = response.headers.get('Content-Type') || file.type || 'application/octet-stream';
+      const parts = file.key.replace(/^\/+/, '').split('/');
+      const name = parts.pop();
+      const parentId = await resolveFolder(env, parts.join('/'));
+
+      const existing = await findItem(env, file.key);
+      const boundary = 'mong_personal_cloud_migration_boundary';
+      const metadata = { name, parents: [parentId], mimeType: contentType };
+      const metadataBytes = new TextEncoder().encode(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`
+      );
+      const closingBytes = new TextEncoder().encode(`\r\n--${boundary}--`);
+      const body = new Uint8Array(metadataBytes.length + bytes.byteLength + closingBytes.length);
+      body.set(metadataBytes, 0);
+      body.set(new Uint8Array(bytes), metadataBytes.length);
+      body.set(closingBytes, metadataBytes.length + bytes.byteLength);
+
+      const path = existing?.id
+        ? `/upload/drive/v3/files/${encodeURIComponent(existing.id)}?uploadType=multipart&fields=id,name,size`
+        : `/upload/drive/v3/files?uploadType=multipart&fields=id,name,size`;
+      const accessToken = await getAccessToken(env);
+      const uploadResponse = await fetch(`${DRIVE_API}${path}`, {
+        method: existing?.id ? 'PATCH' : 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`
+        },
+        body
+      });
+
+      if (!uploadResponse.ok) {
+        const uploadText = await uploadResponse.text();
+        throw new Error(uploadText || `Upload Google Drive loi (${uploadResponse.status}).`);
+      }
+
+      migrated.push(file.key);
+    } catch (error) {
+      errors.push({ key: file.key, error: error.message });
+    }
+  }
+
+  return {
+    total: files.length,
+    migrated: migrated.length,
+    errors
+  };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -348,7 +455,12 @@ export default {
         return json({ connected: !!refreshToken || !!env.GOOGLE_REFRESH_TOKEN }, 200, headers);
       }
 
+      const authorization = request.headers.get('Authorization');
       await requireSupabaseUser(request, env);
+
+      if (url.pathname === '/api/migrate/backblaze' && request.method === 'POST') {
+        return json(await migrateBackblaze(env, authorization), 200, headers);
+      }
 
       if (url.pathname === '/api/drive/list' && request.method === 'GET') {
         const prefix = url.searchParams.get('prefix') || '';

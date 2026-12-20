@@ -200,7 +200,23 @@ googleAuthButton.type='button';
 googleAuthButton.className='btn';
 googleAuthButton.textContent='Kết nối Google Drive';
 googleAuthButton.onclick=()=>{window.location.href=apiUrl+'/oauth/login'};
-document.querySelector('.drive-api')?.append(googleAuthButton);
+const migrateButton=document.createElement('button');
+migrateButton.type='button';
+migrateButton.className='btn ghost';
+migrateButton.textContent='Chuyển dữ liệu Backblaze sang Google Drive';
+migrateButton.onclick=async()=>{
+  if(!confirm('Sao chép toàn bộ file từ Backblaze sang Google Drive? Backblaze sẽ được giữ nguyên.'))return;
+  migrateButton.disabled=true;
+  migrateButton.textContent='Đang chuyển dữ liệu…';
+  try{
+    const result=await api('/api/migrate/backblaze',{method:'POST'});
+    toast(`Đã chuyển ${result.migrated}/${result.total} file${result.errors?.length?' với '+result.errors.length+' lỗi':''}.`);
+    if(result.errors?.length)console.error('Migration errors:',result.errors);
+    await refresh();
+  }catch(error){toast(error.message)}
+  finally{migrateButton.disabled=false;migrateButton.textContent='Chuyển dữ liệu Backblaze sang Google Drive'}
+};
+document.querySelector('.drive-api')?.append(googleAuthButton,migrateButton);
 window.mongDrive={render,upload,refresh,api,viewFile,download,deleteObject,getThumbnail,syncLibrary};Object.defineProperties(window.mongDrive,{connected:{get:()=>connected},allFiles:{get:()=>allCloudFiles},libraryScannedAt:{get:()=>libraryScannedAt},totalBytes:{get:()=>allCloudFiles.reduce((sum,file)=>sum+(Number(file.size)||0),0)},fileCount:{get:()=>allCloudFiles.length}});
 refresh().then(()=>{if(connected)scheduleLibrarySync(true)});
 })();

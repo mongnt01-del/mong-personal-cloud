@@ -6,6 +6,7 @@ compatibility_date = "2026-12-20"
 FRONTEND_URL = "https://mongnt01-del.github.io/mong-personal-cloud/"
 SUPABASE_URL = "https://zuffctvepvkufqcfvlxz.supabase.co"
 SUPABASE_ANON_KEY = "sb_publishable_dInCysd9vAgKbFMEoqKUAg_BsyDHUwP"
+BACKBLAZE_API_URL = "https://mong-drive-backblaze.mong-personal-cloud-drive.workers.dev"
 
 [[kv_namespaces]]
 binding = "GOOGLE_DRIVE_TOKENS"
