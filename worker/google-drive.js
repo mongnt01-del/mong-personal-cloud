@@ -330,11 +330,21 @@ async function scanBackblaze(env, authorization) {
     const data = await backblazeRequest(env, authorization, `/api/drive/list?prefix=${encodeURIComponent(prefix)}`);
     for (const file of data.files || []) {
       const key = String(file.key || file.name || '');
-      if (key) files.push({
-        key: prefix && !key.startsWith(prefix) ? prefix + key : key,
-        name: String(file.name || key.split('/').pop()),
-        type: String(file.type || 'application/octet-stream')
-      });
+      if (key) {
+        const fullKey = prefix && !key.startsWith(prefix) ? prefix + key : key;
+        files.push({
+          key: fullKey,
+          name: String(file.name || fullKey.split('/').pop()),
+          type: String(file.type || 'application/octet-stream')
+        });
+        const parts = fullKey.replace(/^\/+/, '').split('/');
+        parts.pop();
+        let inferredPrefix = '';
+        for (const part of parts) {
+          inferredPrefix += part + '/';
+          folders.add(inferredPrefix);
+        }
+      }
     }
     for (const folder of data.folders || []) {
       const child = String(folder || '');
