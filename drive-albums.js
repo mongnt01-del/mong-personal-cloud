@@ -11,6 +11,44 @@ try{
  window.mongToast?.('Không thể đọc cài đặt ảnh đại diện album.');
 }
 const toast=message=>window.mongToast?.(message);
+async function syncAlbumCoversFromCloud(){
+ try{
+  const session=await window.mongSupabase?.auth.getSession();
+  const user=session?.data?.session?.user;
+  if(!user||!window.mongSupabase) return;
+  const {data,error}=await window.mongSupabase.from('album_covers').select('album_key,file_key').eq('user_id',user.id);
+  if(error) throw error;
+  const remote={};
+  for(const row of data||[])remote[row.album_key]=row.file_key;
+  albumCovers={...albumCovers,...remote};
+  localStorage.setItem(COVER_KEY,JSON.stringify(albumCovers));
+  const localEntries=Object.entries(albumCovers);
+  if(localEntries.length){
+   const rows=localEntries.map(([album_key,file_key])=>({user_id:user.id,album_key,file_key,updated_at:new Date().toISOString()}));
+   const {error:upsertError}=await window.mongSupabase.from('album_covers').upsert(rows,{onConflict:'user_id,album_key'});
+   if(upsertError) throw upsertError;
+  }
+  if(treeCache&&(!$('photos').classList.contains('hidden')))renderGallery(treeCache);
+ }catch(error){
+  console.error('Không thể đồng bộ ảnh đại diện album:',error);
+ }
+}
+async function saveAlbumCover(folder,fileKey){
+ localStorage.setItem(COVER_KEY,JSON.stringify(albumCovers));
+ try{
+  const session=await window.mongSupabase?.auth.getSession();
+  const user=session?.data?.session?.user;
+  if(!user||!window.mongSupabase)return true;
+  const {error}=await window.mongSupabase.from('album_covers').upsert({user_id:user.id,album_key:folder,file_key:fileKey,updated_at:new Date().toISOString()}, {onConflict:'user_id,album_key'});
+  if(error)throw error;
+  return true;
+ }catch(error){
+  console.error('Không thể lưu ảnh đại diện album lên tài khoản:',error);
+  toast('Đã lưu ảnh đại diện trên thiết bị; không thể đồng bộ tài khoản.');
+  return false;
+ }
+}
+syncAlbumCoversFromCloud();
 const keyName=key=>{const clean=String(key||'').replace(/\/+$/,'');return clean.includes('/')?clean.slice(clean.lastIndexOf('/')+1):clean};
 const fullKey=(prefix,key)=>{const value=String(key||'');return prefix&&!value.startsWith(prefix)?prefix+value:value};
 const parentPrefix=key=>{const clean=String(key||'').replace(/\/+$/,''),slash=clean.lastIndexOf('/');return slash<0?'':clean.slice(0,slash+1)};
@@ -190,7 +228,7 @@ function renderAlbum(folder,tree){
   let coverAction=null;
   if(isImage(file)){
    coverAction=document.createElement('button');coverAction.type='button';coverAction.setAttribute('role','menuitem');coverAction.textContent=isCover?'Ảnh đại diện hiện tại':'Đặt làm ảnh đại diện album';coverAction.disabled=isCover;
-   coverAction.onclick=()=>{const previous=albumCovers[folder];albumCovers[folder]=file.key;try{localStorage.setItem(COVER_KEY,JSON.stringify(albumCovers));toast('Đã cập nhật ảnh đại diện album');renderGallery(tree)}catch(error){if(previous===undefined)delete albumCovers[folder];else albumCovers[folder]=previous;toast('Không thể lưu ảnh đại diện: '+error.message)}};
+   coverAction.onclick=()=>{const previous=albumCovers[folder];albumCovers[folder]=file.key;saveAlbumCover(folder,file.key).then(saved=>{toast(saved?'Đã cập nhật ảnh đại diện album và đồng bộ tài khoản':'Đã cập nhật ảnh đại diện album trên thiết bị');renderGallery(tree)}).catch(error=>{if(previous===undefined)delete albumCovers[folder];else albumCovers[folder]=previous;toast('Không thể lưu ảnh đại diện: '+error.message)})};
   }
   const download=document.createElement('button');download.type='button';download.setAttribute('role','menuitem');download.textContent='Tải xuống';download.onclick=()=>{menu.hidden=true;menuButton.setAttribute('aria-expanded','false');window.mongDrive.download(file.key,keyName(file.key),null)};
   const remove=document.createElement('button');remove.type='button';remove.setAttribute('role','menuitem');remove.dataset.danger='';remove.textContent='Xóa';remove.onclick=()=>{menu.hidden=true;menuButton.setAttribute('aria-expanded','false');window.mongDrive.deleteObject(file.key)};
