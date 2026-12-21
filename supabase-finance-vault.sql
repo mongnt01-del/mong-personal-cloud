@@ -3,9 +3,15 @@ create table if not exists public.finance_vaults (
   module text not null check (module in ('finance-core', 'payslip')),
   ciphertext text not null,
   iv text not null,
+  kdf_salt text not null default '',
+  kdf_verifier text not null default '',
   updated_at timestamptz not null default now(),
   primary key (user_id, module)
 );
+
+alter table public.finance_vaults
+  add column if not exists kdf_salt text not null default '',
+  add column if not exists kdf_verifier text not null default '';
 
 alter table public.finance_vaults enable row level security;
 
