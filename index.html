@@ -201,6 +201,34 @@ function isVideoFile(file){const type=String(file.type||'').toLowerCase(),name=k
 const thumbnailCache=new Map(),thumbnailPending=new Map(),thumbnailQueue=[];let activeThumbnailLoads=0,thumbnailObserver=null;
 async function createVideoThumbnail(blob,maxDimension,quality){const source=URL.createObjectURL(blob),video=document.createElement('video');video.muted=true;video.playsInline=true;video.preload='auto';try{await new Promise((resolve,reject)=>{let settled=false;const finish=error=>{if(settled)return;settled=true;clearTimeout(timer);video.removeEventListener('loadedmetadata',seek);video.removeEventListener('loadeddata',ready);video.removeEventListener('seeked',ready);video.removeEventListener('error',failed);if(error)reject(error);else resolve()};const timer=setTimeout(()=>finish(Error('Hết thời gian tạo ảnh xem trước video')),15000),seek=()=>{if(Number.isFinite(video.duration)&&video.duration>0){try{video.currentTime=Math.min(1,video.duration*0.1)}catch(error){if(video.readyState>=2)finish()}}else if(video.readyState>=2)finish()},ready=()=>{if(!video.seeking&&video.readyState>=2)finish()},failed=()=>finish(Error('Trình duyệt không thể tạo ảnh xem trước video'));video.addEventListener('loadedmetadata',seek);video.addEventListener('loadeddata',ready);video.addEventListener('seeked',ready);video.addEventListener('error',failed);video.src=source;video.load()});if(!video.videoWidth||!video.videoHeight)throw Error('Video không có khung hình xem trước');const scale=Math.min(1,maxDimension/Math.max(video.videoWidth,video.videoHeight)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));const context=canvas.getContext('2d');if(!context)throw Error('Không thể tạo ảnh thu nhỏ trong trình duyệt');context.drawImage(video,0,0,canvas.width,canvas.height);const image=await new Promise((resolve,reject)=>canvas.toBlob(result=>result?resolve(result):reject(Error('Không thể mã hóa ảnh thu nhỏ')),'image/jpeg',quality));return URL.createObjectURL(image)}finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(source)}}async function createThumbnail(key,maxDimension=144,quality=0.74){const headers=await authHeader(),response=await fetch(apiUrl+'/api/drive/download?key='+encodeURIComponent(key),{headers});if(!response.ok)throw Error('Không thể tải ảnh thu nhỏ ('+response.status+')');const blob=await response.blob(),type=response.headers.get('Content-Type')||blob.type||'';if(isVideoFile({key,type}))return createVideoThumbnail(blob,maxDimension,quality);const bitmap=await createImageBitmap(blob);try{const scale=Math.min(1,maxDimension/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const context=canvas.getContext('2d');if(!context)throw Error('Không thể tạo ảnh thu nhỏ trong trình duyệt');context.drawImage(bitmap,0,0,canvas.width,canvas.height);const image=await new Promise((resolve,reject)=>canvas.toBlob(result=>result?resolve(result):reject(Error('Không thể mã hóa ảnh thu nhỏ')),'image/jpeg',quality));return URL.createObjectURL(image)}finally{bitmap.close()}}function processThumbnailQueue(){while(activeThumbnailLoads<2&&thumbnailQueue.length){const job=thumbnailQueue.shift();activeThumbnailLoads++;createThumbnail(job.key,job.maxDimension,job.quality).then(url=>{thumbnailCache.set(job.cacheKey,url);if(thumbnailCache.size>80){const oldest=thumbnailCache.keys().next().value;URL.revokeObjectURL(thumbnailCache.get(oldest));thumbnailCache.delete(oldest)}job.resolve(url)}).catch(job.reject).finally(()=>{thumbnailPending.delete(job.cacheKey);activeThumbnailLoads--;processThumbnailQueue()})}}
 function getThumbnail(key,maxDimension=144,quality=0.74){const cacheKey=JSON.stringify([String(key),maxDimension,quality]);if(thumbnailCache.has(cacheKey))return Promise.resolve(thumbnailCache.get(cacheKey));if(thumbnailPending.has(cacheKey))return thumbnailPending.get(cacheKey);const pending=new Promise((resolve,reject)=>thumbnailQueue.push({key,maxDimension,quality,cacheKey,resolve,reject}));thumbnailPending.set(cacheKey,pending);processThumbnailQueue();return pending}
+const fastThumbnailCache=new Map(),fastThumbnailPending=new Map();
+async function getFastThumbnail(key,maxDimension=144,quality=0.74){
+ const cacheKey=JSON.stringify([String(key),maxDimension,quality]);
+ if(fastThumbnailCache.has(cacheKey))return fastThumbnailCache.get(cacheKey);
+ if(fastThumbnailPending.has(cacheKey))return fastThumbnailPending.get(cacheKey);
+ const pending=(async()=>{
+  try{
+   const headers=await authHeader();
+   const response=await fetch(apiUrl+'/api/drive/thumbnail?key='+encodeURIComponent(key)+'&width='+encodeURIComponent(maxDimension),{headers});
+   if(response.ok){
+    const blob=await response.blob();
+    const url=URL.createObjectURL(blob);
+    fastThumbnailCache.set(cacheKey,url);
+    if(fastThumbnailCache.size>300){
+     const oldest=fastThumbnailCache.keys().next().value;
+     URL.revokeObjectURL(fastThumbnailCache.get(oldest));
+     fastThumbnailCache.delete(oldest);
+    }
+    return url;
+   }
+  }catch(error){
+   console.warn('Google thumbnail unavailable, using full download fallback:',error);
+  }
+  return getThumbnail(key,maxDimension,quality);
+ })();
+ fastThumbnailPending.set(cacheKey,pending);
+ try{return await pending}finally{fastThumbnailPending.delete(cacheKey)}
+}
 if('IntersectionObserver' in window)thumbnailObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;const icon=entry.target,image=icon.querySelector('.drive-thumb');thumbnailObserver.unobserve(icon);if(!image)continue;getThumbnail(image.dataset.thumbnailKey).then(url=>{if(!image.isConnected)return;image.src=url;image.hidden=false;image.classList.add('loaded');}).catch(err=>{if(image.isConnected){image.title='Không thể tải ảnh thu nhỏ';}console.error('Không thể tải ảnh thu nhỏ:',err)})}},{rootMargin:'60px'});function updateStorageCount(){const size=libraryScannedAt?allCloudFiles.reduce((sum,f)=>sum+(Number(f.size)||0),0):listData.files.reduce((sum,f)=>sum+(Number(f.size)||0),0);$('storageCount').textContent=fmt(size)}
 function updateCloudUsage(){const total=allCloudFiles.reduce((sum,file)=>sum+(Number(file.size)||0),0);$('usage').textContent=fmt(total);$('usageBar').style.width=Math.min(100,total/(10*1024**3)*100)+'%';$('storageCount').textContent=fmt(total);$('fileCount').textContent=allCloudFiles.length;$('storageStatus').textContent='Đã cập nhật dung lượng'}
 function renderPhotos(){const box=$('photoList'),photos=allCloudFiles.filter(isImageFile);box.replaceChildren(...photos.map(file=>elFile(keyName(file.key||file.name),file,String(file.key||file.name))));if(!photos.length){const empty=document.createElement('div');empty.className='drive-empty';empty.textContent=libraryScan?'Đang đồng bộ thư viện ảnh…':'Chưa có hình ảnh. Hãy tải ảnh lên trong My Drive.';box.append(empty)}}
@@ -260,7 +288,7 @@ migrateButton.onclick=async()=>{
 };
 if($('settingsGoogleAuth'))$('settingsGoogleAuth').onclick=()=>{window.location.href=apiUrl+'/oauth/login'};
 if($('settingsMigration'))$('settingsMigration').onclick=migrateButton.onclick;
-window.mongDrive={render,upload,refresh,api,viewFile,download,deleteObject,getThumbnail,syncLibrary};Object.defineProperties(window.mongDrive,{connected:{get:()=>connected},allFiles:{get:()=>allCloudFiles},libraryScannedAt:{get:()=>libraryScannedAt},totalBytes:{get:()=>allCloudFiles.reduce((sum,file)=>sum+(Number(file.size)||0),0)},fileCount:{get:()=>allCloudFiles.length}});
+window.mongDrive={render,upload,refresh,api,viewFile,download,deleteObject,getThumbnail:getFastThumbnail,syncLibrary};Object.defineProperties(window.mongDrive,{connected:{get:()=>connected},allFiles:{get:()=>allCloudFiles},libraryScannedAt:{get:()=>libraryScannedAt},totalBytes:{get:()=>allCloudFiles.reduce((sum,file)=>sum+(Number(file.size)||0),0)},fileCount:{get:()=>allCloudFiles.length}});
 refresh().then(()=>{if(connected)scheduleLibrarySync(true)});
 })();
 </script>

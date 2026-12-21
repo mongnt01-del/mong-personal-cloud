@@ -143,7 +143,7 @@ async function findItem(env, key) {
   const name = parts.pop();
   const parentId = await resolveFolder(env, parts.join('/'));
   const query = `name='${safeQuery(name)}' and '${safeQuery(parentId)}' in parents and trashed=false`;
-  const data = await googleJson(env, `/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,size,modifiedTime,createdTime)&pageSize=20`);
+  const data = await googleJson(env, `/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,size,modifiedTime,createdTime,thumbnailLink)&pageSize=20`);
   return data.files?.find(file => file.name === name) || null;
 }
 
@@ -156,7 +156,7 @@ async function listPrefix(env, prefix) {
   do {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed=false`,
-      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime)',
+      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,thumbnailLink)',
       pageSize: '1000',
       orderBy: 'folder,name'
     });
@@ -284,6 +284,17 @@ async function downloadItem(env, key) {
     headers: { Authorization: `Bearer ${accessToken}` }
   });
   if (!response.ok) throw new Error(`Khong the tai file (${response.status}).`);
+  return { response, item };
+}
+
+async function thumbnailItem(env, key) {
+  const item = await findItem(env, key);
+  if (!item?.thumbnailLink) throw new Error('Google Drive khong co thumbnail cho file nay.');
+  const accessToken = await getAccessToken(env);
+  const response = await fetch(item.thumbnailLink, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+  if (!response.ok) throw new Error(`Khong the tai thumbnail (${response.status}).`);
   return { response, item };
 }
 
@@ -538,6 +549,21 @@ export default {
           ...headers
         };
         return new Response(response.body, { status: 200, headers: downloadHeaders });
+      }
+
+      if (url.pathname === '/api/drive/thumbnail' && request.method === 'GET') {
+        const key = url.searchParams.get('key') || '';
+        try {
+          const { response, item } = await thumbnailItem(env, key);
+          const thumbnailHeaders = {
+            'Content-Type': response.headers.get('Content-Type') || 'image/jpeg',
+            'Cache-Control': 'private, max-age=86400',
+            ...headers
+          };
+          return new Response(response.body, { status: 200, headers: thumbnailHeaders });
+        } catch (error) {
+          return json({ error: error.message }, 404, headers);
+        }
       }
 
       return json({ error: 'Not found' }, 404, headers);
