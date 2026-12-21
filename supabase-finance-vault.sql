@@ -1,4 +1,4 @@
-create table if not public.finance_vaults (
+create table if not exists public.finance_vaults (
   user_id uuid not null references auth.users(id) on delete cascade,
   module text not null check (module in ('finance-core', 'payslip')),
   ciphertext text not null,
